@@ -1724,21 +1724,20 @@ export function Pharmacies() {
         />
 
         {/* Follows the record opened from the list below: shown once a row
-            is picked, gone again when the form is cleared. Temporarily
-            staff/superuser only — not ready for everyone yet. */}
-        {editingId !== null &&
-          (meQuery.data?.is_superuser || meQuery.data?.is_staff) && (
-            <PharmacyHardware
-              key={`${editingBrand}-${editingId}`}
-              brand={editingBrand}
-              pharmacyId={editingId}
-              canAdd
-              title={
-                [form.group_company, form.city].filter(Boolean).join(', ') ||
-                `ID ${editingId}`
-              }
-            />
-          )}
+            is picked, gone again when the form is cleared. Only for users
+            with me.can_equipment (the backend's Оборудование whitelist). */}
+        {editingId !== null && meQuery.data?.can_equipment && (
+          <PharmacyHardware
+            key={`${editingBrand}-${editingId}`}
+            brand={editingBrand}
+            pharmacyId={editingId}
+            canAdd
+            title={
+              [form.group_company, form.city].filter(Boolean).join(', ') ||
+              `ID ${editingId}`
+            }
+          />
+        )}
 
         <Card>
           <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 space-y-0'>

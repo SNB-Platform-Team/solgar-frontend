@@ -14,6 +14,8 @@ export interface MeResponse {
   screens: string[]
   /** The medrep name this user maps to ('' if none / not a medrep). */
   medrep_name: string
+  /** May see/use the Оборудование block (backend whitelist). */
+  can_equipment?: boolean
 }
 
 async function fetchMe(): Promise<MeResponse> {
