@@ -74,6 +74,10 @@ const HARDWARE_STATUS_BADGE: Record<string, string> = {
 const rowKey = (row: PharmacyHardwareRow, idx: number) =>
   row.id != null ? `${row.source}-${row.id}` : `${row.source}-idx-${idx}`
 
+// Installation photos allowed per equipment row (the backend rejects more:
+// «Можно загрузить не более 2 фотографий»).
+const MAX_PHOTOS = 2
+
 // Thumbnails shown per table row before collapsing the rest into "+N".
 const MAX_ROW_THUMBNAILS = 3
 
@@ -584,10 +588,27 @@ function EquipmentForm({
     )
   }
 
+  // At least one installation photo, for every Промо, and at most
+  // MAX_PHOTOS: kept (saved, not removed) + newly picked.
+  const photoCount = keptPhotos.length + pendingPhotos.length
+  const photosFull = photoCount >= MAX_PHOTOS
+  // Shown when a pick had more files than there was room for.
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null)
+
   const handlePhotosPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files ?? [])
-      .filter((file) => file.type.startsWith('image/'))
+    const images = Array.from(e.target.files ?? []).filter((file) =>
+      file.type.startsWith('image/')
+    )
+    // Only as many as still fit — the rest are dropped, with a note.
+    const room = Math.max(0, MAX_PHOTOS - photoCount)
+    const picked = images
+      .slice(0, room)
       .map((file) => ({ file, url: URL.createObjectURL(file) }))
+    setPhotoNotice(
+      images.length > room
+        ? `Можно загрузить не более ${MAX_PHOTOS} фотографий — лишние не добавлены`
+        : null
+    )
     picked.forEach(({ url }) => objectUrls.current.add(url))
     setPendingPhotos((prev) => [...prev, ...picked])
     // Cleared so picking the same file again still fires onChange.
@@ -595,22 +616,23 @@ function EquipmentForm({
   }
 
   const handleRemovePendingPhoto = (photo: PendingPhoto) => {
+    setPhotoNotice(null)
     setPendingPhotos((prev) => prev.filter((p) => p !== photo))
     if (objectUrls.current.delete(photo.url)) URL.revokeObjectURL(photo.url)
   }
 
   const handleRemoveKeptPhoto = (photo: PharmacyHardwarePhoto) => {
+    setPhotoNotice(null)
     setKeptPhotos((prev) => prev.filter((p) => p.id !== photo.id))
     setDeletedPhotoIds((prev) => [...prev, photo.id])
   }
 
-  // at least one installation photo, for every Промо
-  const photoCount = keptPhotos.length + pendingPhotos.length
   const canSubmit =
     Boolean(promo) &&
     Boolean(subtype) &&
     (!requiresImidzh || Boolean(imidzh)) &&
     photoCount > 0 &&
+    photoCount <= MAX_PHOTOS &&
     !busy
 
   const submit = () =>
@@ -673,9 +695,24 @@ function EquipmentForm({
           type='file'
           accept='image/*'
           multiple
-          disabled={busy}
+          disabled={busy || photosFull}
           onChange={handlePhotosPicked}
         />
+        <p
+          className={cn(
+            'text-xs',
+            photoCount > MAX_PHOTOS
+              ? 'text-destructive'
+              : 'text-muted-foreground'
+          )}
+        >
+          {photoCount > MAX_PHOTOS
+            ? `Не более ${MAX_PHOTOS} фотографий — удалите лишние (${photoCount}/${MAX_PHOTOS})`
+            : `Не более ${MAX_PHOTOS} фотографий (${photoCount}/${MAX_PHOTOS})`}
+        </p>
+        {photoNotice && (
+          <p className='text-xs text-destructive'>{photoNotice}</p>
+        )}
         {photoCount > 0 ? (
           <div className='flex flex-wrap gap-2 pt-1'>
             {keptPhotos.map((photo, idx) => (
