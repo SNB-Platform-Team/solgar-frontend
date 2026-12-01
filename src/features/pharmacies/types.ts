@@ -157,10 +157,13 @@ export interface PharmacyHardwareRow {
   /** The pharmacy's legacy pharmacy_id — the same on every row of one
    * pharmacy, and the same as the response's own pharmacy_id. */
   apteka_id?: string | number | null
+  /** The legacy pharmacy_id, per row (shown as «Pharmacy ID»). */
+  pharmacy_id?: string | number | null
   /** Empty on legacy rows: corner_info holds no Промо name. */
   promo: string
   subtype: string
-  /** The POS имидж picked for a must-have Промо ('' / absent otherwise). */
+  /** The POS имидж(и) picked for a must-have Промо ('' / absent otherwise);
+   * two are stored as 'a || b'. */
   imidzh?: string
   /** e.g. 180x30x20 — formatted from width/length/depth on legacy rows. */
   size?: string
@@ -189,7 +192,9 @@ export interface PharmacyCornerLogResponse {
  * which the backend takes from the user's email domain. */
 export interface PharmacyEquipmentMeta {
   brand: string
-  promos: { name: string; requires_imidzh: boolean }[]
+  /** max_imidzh: how many имиджи may be picked — 0 none, 1 one, 2 up to two
+   * (Антикражные ворота). */
+  promos: { name: string; requires_imidzh: boolean; max_imidzh?: number }[]
   imidzh: string[]
 }
 

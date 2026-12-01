@@ -105,13 +105,13 @@ interface PendingPhoto {
   url: string
 }
 
-/** What the add / edit form hands back on submit. `imidzh` is '' unless the
- * Промо needs one; `deletePhotoIds` is only ever non-empty when editing. */
+/** What the add / edit form hands back on submit. `imidzh` is empty unless
+ * the Промо needs one (up to its max_imidzh names); `deletePhotoIds` is only ever non-empty when editing. */
 interface EquipmentDraft {
   promo: string
   subtype: string
   size: string
-  imidzh: string
+  imidzh: string[]
   newPhotos: File[]
   deletePhotoIds: number[]
 }
@@ -198,7 +198,7 @@ export function PharmacyHardware({
       body.append('promo', draft.promo)
       body.append('subtype', draft.subtype)
       body.append('size', draft.size)
-      if (draft.imidzh) body.append('imidzh', draft.imidzh)
+      appendImidzh(body, draft.imidzh)
       draft.newPhotos.forEach((file) => body.append('photos', file))
       const res = await api.post<PharmacyEquipmentSaveResponse>(
         '/sales/api/pharmacy/equipment/save/',
@@ -232,7 +232,9 @@ export function PharmacyHardware({
       body.append('promo', draft.promo)
       body.append('subtype', draft.subtype)
       body.append('size', draft.size)
-      body.append('imidzh', draft.imidzh)
+      // Always sent on update, so an emptied имидж clears the saved one.
+      if (draft.imidzh.length === 0) body.append('imidzh', '')
+      else appendImidzh(body, draft.imidzh)
       draft.deletePhotoIds.forEach((id) =>
         body.append('delete_photo_ids', String(id))
       )
@@ -332,6 +334,9 @@ export function PharmacyHardware({
             <Table>
               <TableHeader className='bg-muted/40'>
                 <TableRow>
+                  <TableHead className='h-8 font-semibold'>
+                    Pharmacy ID
+                  </TableHead>
                   <TableHead className='h-8 font-semibold'>Промо</TableHead>
                   <TableHead className='h-8 font-semibold'>Подтип</TableHead>
                   <TableHead className='h-8 font-semibold'>Размер</TableHead>
@@ -353,6 +358,12 @@ export function PharmacyHardware({
                     deleteMutation.variables === equipmentId
                   return (
                     <TableRow key={rowKey(row, idx)}>
+                      <TableCell className='py-1.5 tabular-nums'>
+                        {row.pharmacy_id != null &&
+                        String(row.pharmacy_id).trim()
+                          ? row.pharmacy_id
+                          : '—'}
+                      </TableCell>
                       <TableCell className='py-1.5'>
                         {row.promo || '—'}
                       </TableCell>
@@ -363,7 +374,11 @@ export function PharmacyHardware({
                         {row.size || '—'}
                       </TableCell>
                       <TableCell className='py-1.5'>
-                        {row.imidzh || '—'}
+                        {splitImidzh(row.imidzh).length > 0
+                          ? splitImidzh(row.imidzh).map((name) => (
+                              <div key={name}>{name}</div>
+                            ))
+                          : '—'}
                       </TableCell>
                       <TableCell className='py-1.5'>
                         <Badge
@@ -530,7 +545,9 @@ function EquipmentForm({
   const [promo, setPromo] = useState(initial?.promo ?? '')
   const [subtype, setSubtype] = useState(initial?.subtype ?? '')
   const [size, setSize] = useState(initial?.size ?? '')
-  const [imidzh, setImidzh] = useState(initial?.imidzh ?? '')
+  const [imidzh, setImidzh] = useState<string[]>(() =>
+    splitImidzh(initial?.imidzh)
+  )
   // The row's saved photos still kept, and the ids of the ones removed.
   const [keptPhotos, setKeptPhotos] = useState<PharmacyHardwarePhoto[]>(
     initial?.photos ?? []
@@ -574,9 +591,13 @@ function EquipmentForm({
     size: s.razmer,
     photo: photoForSubtype(s.podtip, subtypesQuery.data?.brand ?? ''),
   }))
-  const requiresImidzh = Boolean(
-    meta?.promos.find((p) => p.name === promo)?.requires_imidzh
-  )
+  // How many имиджи this Промо takes: 0 = none (field hidden), 1 = one,
+  // 2 = one or two (Антикражные ворота). Older backends only sent
+  // requires_imidzh, which means one.
+  const promoMeta = meta?.promos.find((p) => p.name === promo)
+  const maxImidzh =
+    promoMeta?.max_imidzh ?? (promoMeta?.requires_imidzh ? 1 : 0)
+  const requiresImidzh = maxImidzh > 0
 
   const handleSubtypeChange = (value: string) => {
     setSubtype(value)
@@ -630,7 +651,7 @@ function EquipmentForm({
   const canSubmit =
     Boolean(promo) &&
     Boolean(subtype) &&
-    (!requiresImidzh || Boolean(imidzh)) &&
+    (!requiresImidzh || (imidzh.length >= 1 && imidzh.length <= maxImidzh)) &&
     photoCount > 0 &&
     photoCount <= MAX_PHOTOS &&
     !busy
@@ -640,7 +661,7 @@ function EquipmentForm({
       promo,
       subtype,
       size: size.trim(),
-      imidzh: requiresImidzh ? imidzh : '',
+      imidzh: requiresImidzh ? imidzh.slice(0, maxImidzh) : [],
       newPhotos: pendingPhotos.map((p) => p.file),
       deletePhotoIds: deletedPhotoIds,
     })
@@ -655,7 +676,7 @@ function EquipmentForm({
           setPromo(v)
           setSubtype('')
           setSize('')
-          setImidzh('')
+          setImidzh([])
         }}
         onSubtypeChange={handleSubtypeChange}
         apiSubtypes={{
@@ -681,6 +702,7 @@ function EquipmentForm({
         <ImidzhPicker
           brand={meta?.brand ?? ''}
           names={meta?.imidzh ?? []}
+          max={maxImidzh}
           value={imidzh}
           onChange={setImidzh}
           disabled={busy}
@@ -803,45 +825,64 @@ function PhotoThumb({
   )
 }
 
-// «Имидж» for a must-have Промо: one POS image per card (image + name),
-// single select. A name with no file — or whose file fails to load — is a
-// text-only chip instead.
+// «Имидж» for a must-have Промо: one POS image per card (image + name).
+// max 1 = single select (picking another replaces it); max 2+ = toggle up
+// to `max`, the unpicked cards locked once full. A name with no file — or
+// whose file fails to load — is a text-only chip instead.
 function ImidzhPicker({
   brand,
   names,
+  max,
   value,
   onChange,
   disabled,
 }: {
   brand: string
   names: string[]
-  value: string
-  onChange: (name: string) => void
+  max: number
+  value: string[]
+  onChange: (names: string[]) => void
   disabled?: boolean
 }) {
   const [broken, setBroken] = useState<Set<string>>(() => new Set())
+  const multi = max >= 2
+  const full = value.length >= max
+  const pick = (name: string) => {
+    if (!multi) onChange([name])
+    else if (value.includes(name)) onChange(value.filter((v) => v !== name))
+    else if (!full) onChange([...value, name])
+  }
   return (
     <div className='space-y-1.5 sm:col-span-2 lg:col-span-3'>
       <Label>
-        Имидж <span className='text-destructive'>*</span>
+        Имидж{multi && ` (до ${max})`}{' '}
+        <span className='text-destructive'>*</span>
       </Label>
+      {multi && (
+        <p className='text-xs text-muted-foreground'>
+          Можно выбрать 1–{max} имиджа · выбрано {value.length}/{max}
+        </p>
+      )}
       {names.length === 0 ? (
         <p className='text-sm text-muted-foreground'>
           Нет имиджей для вашего бренда
         </p>
       ) : (
-        <div className='flex flex-wrap gap-2' role='radiogroup'>
+        <div
+          className='flex flex-wrap gap-2'
+          role={multi ? 'group' : 'radiogroup'}
+        >
           {names.map((name) => {
             const url = broken.has(name) ? null : posImageUrl(brand, name)
-            const selected = value === name
+            const selected = value.includes(name)
             return (
               <button
                 key={name}
                 type='button'
-                role='radio'
+                role={multi ? 'checkbox' : 'radio'}
                 aria-checked={selected}
-                disabled={disabled}
-                onClick={() => onChange(name)}
+                disabled={disabled || (multi && full && !selected)}
+                onClick={() => pick(name)}
                 className={cn(
                   'rounded-md border text-start text-xs transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50',
                   url ? 'w-32 overflow-hidden' : 'px-3 py-2',
@@ -893,4 +934,19 @@ function RowPhotos({ photos }: { photos: PharmacyHardwarePhoto[] }) {
       )}
     </div>
   )
+}
+
+// A saved имидж value as names: two are stored as 'a || b'.
+function splitImidzh(value: string | null | undefined): string[] {
+  return (value ?? '')
+    .split('||')
+    .map((name) => name.trim())
+    .filter(Boolean)
+}
+
+// One имидж goes as `imidzh`; two or more as repeated `imidzh[]` — the
+// backend reads getlist('imidzh[]') and joins them with ' || '.
+function appendImidzh(body: FormData, names: string[]) {
+  if (names.length === 1) body.append('imidzh', names[0])
+  else names.forEach((name) => body.append('imidzh[]', name))
 }
