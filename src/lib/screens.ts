@@ -5,6 +5,8 @@ import { type MeResponse } from './auth'
  * per access-controlled page (a superuser gets every code).
  */
 export const SCREENS = {
+  /** Главная ('/') — menu item only; the page itself stays open. */
+  HOME: 'HOME',
   DASHBOARD: 'DASHBOARD',
   SALES_UPLOAD: 'SALES_UPLOAD',
   CHAIN_REPORT: 'CHAIN_REPORT',

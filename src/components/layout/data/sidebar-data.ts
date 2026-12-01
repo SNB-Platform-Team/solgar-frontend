@@ -55,7 +55,7 @@ export const sidebarData: SidebarData = {
           title: 'Главная',
           titleKey: 'nav.dashboard',
           url: '/',
-          // No screen code — Главная is shown to every signed-in user.
+          screen: SCREENS.HOME,
           icon: LayoutDashboard,
         },
         {
