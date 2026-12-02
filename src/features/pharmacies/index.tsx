@@ -1882,6 +1882,15 @@ export function Pharmacies() {
                     />
                   </div>
                   <div className='space-y-1.5'>
+                    <Label>Промо</Label>
+                    {/* Single value — sent as ?promo=… ('' = no filter) */}
+                    <FormSelect
+                      value={lf.promo}
+                      options={lfOptions?.promos ?? []}
+                      onChange={(v) => changeLf({ promo: v })}
+                    />
+                  </div>
+                  <div className='space-y-1.5'>
                     <Label>Оборудование</Label>
                     {/* Several at once (OR) — sent as ?pos_class=a,b */}
                     <MultiSelectFilter
