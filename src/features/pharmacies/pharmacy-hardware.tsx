@@ -407,7 +407,7 @@ export function PharmacyHardware({
                                   )
                                 ]
                               return (
-                                <div key={name}>
+                                <div key={`${i}-${name}`}>
                                   {name}
                                   {place && (
                                     <span className='text-muted-foreground'>
@@ -585,23 +585,16 @@ function EquipmentForm({
   const [promo, setPromo] = useState(initial?.promo ?? '')
   const [subtype, setSubtype] = useState(initial?.subtype ?? '')
   const [size, setSize] = useState(initial?.size ?? '')
-  const [imidzh, setImidzh] = useState<string[]>(() =>
-    splitImidzh(initial?.imidzh)
-  )
-  // Размещение keyed by имидж name, so it follows its имидж when the other
-  // one is unpicked (the 2nd becoming the 1st). Filled from the row's
-  // out_in (1st имидж) / out_in2 (2nd) when editing.
-  const [placementByName, setPlacementByName] = useState<
-    Record<string, string>
-  >(() => {
-    const names = splitImidzh(initial?.imidzh)
+  // The picked имиджи as ordered slots, each with its own Размещение — the
+  // same имидж may fill both slots (two sides of a gate), so nothing is
+  // keyed by name. Editing: slot i = the row's i-th имидж + out_in /
+  // out_in2.
+  const [slots, setSlots] = useState<ImidzhSlot[]>(() => {
     const saved = [initial?.out_in, initial?.out_in2]
-    const map: Record<string, string> = {}
-    names.forEach((name, i) => {
+    return splitImidzh(initial?.imidzh).map((name, i) => {
       const v = String(saved[i] ?? '').trim()
-      if (VALID_PLACEMENTS.includes(v)) map[name] = v
+      return { name, placement: VALID_PLACEMENTS.includes(v) ? v : '' }
     })
-    return map
   })
   // The row's saved photos still kept, and the ids of the ones removed.
   const [keptPhotos, setKeptPhotos] = useState<PharmacyHardwarePhoto[]>(
@@ -654,10 +647,12 @@ function EquipmentForm({
     promoMeta?.max_imidzh ?? (promoMeta?.requires_imidzh ? 1 : 0)
   const requiresImidzh = maxImidzh > 0
   const hasPlacement = requiresImidzh && Boolean(promoMeta?.has_placement)
-  const pickedImidzh = requiresImidzh ? imidzh.slice(0, maxImidzh) : []
-  // In имидж order — the backend pairs out_in[] with imidzh[] by position.
+  const pickedSlots = requiresImidzh ? slots.slice(0, maxImidzh) : []
+  // Both from the same slot order — the backend pairs out_in[] with
+  // imidzh[] by position.
+  const pickedImidzh = pickedSlots.map((slot) => slot.name)
   const placements = hasPlacement
-    ? pickedImidzh.map((name) => placementByName[name] ?? '')
+    ? pickedSlots.map((slot) => slot.placement)
     : []
 
   const handleSubtypeChange = (value: string) => {
@@ -712,7 +707,7 @@ function EquipmentForm({
   const canSubmit =
     Boolean(promo) &&
     Boolean(subtype) &&
-    (!requiresImidzh || (imidzh.length >= 1 && imidzh.length <= maxImidzh)) &&
+    (!requiresImidzh || (slots.length >= 1 && slots.length <= maxImidzh)) &&
     placements.every((v) => VALID_PLACEMENTS.includes(v)) &&
     photoCount > 0 &&
     photoCount <= MAX_PHOTOS &&
@@ -739,8 +734,7 @@ function EquipmentForm({
           setPromo(v)
           setSubtype('')
           setSize('')
-          setImidzh([])
-          setPlacementByName({})
+          setSlots([])
         }}
         onSubtypeChange={handleSubtypeChange}
         apiSubtypes={{
@@ -767,19 +761,14 @@ function EquipmentForm({
           brand={meta?.brand ?? ''}
           names={meta?.imidzh ?? []}
           max={maxImidzh}
-          value={imidzh}
-          onChange={setImidzh}
+          slots={slots}
+          onChange={setSlots}
           disabled={busy}
-          placement={
+          placementOptions={
             hasPlacement
-              ? {
-                  options: meta?.placements?.length
-                    ? meta.placements
-                    : DEFAULT_PLACEMENTS,
-                  value: placementByName,
-                  onChange: (name, v) =>
-                    setPlacementByName((prev) => ({ ...prev, [name]: v })),
-                }
+              ? meta?.placements?.length
+                ? meta.placements
+                : DEFAULT_PLACEMENTS
               : undefined
           }
         />
@@ -901,76 +890,106 @@ function PhotoThumb({
   )
 }
 
+// One picked имидж and its Размещение ('1' / '2', '' = not picked yet).
+interface ImidzhSlot {
+  name: string
+  placement: string
+}
+
 // «Имидж» for a must-have Промо: one POS image per card (image + name).
-// max 1 = single select (picking another replaces it); max 2+ = toggle up
-// to `max`, the unpicked cards locked once full. A name with no file — or
-// whose file fails to load — is a text-only chip instead.
+// max 1 = single select (picking another replaces it). max 2+ = ordered
+// slots: a card click fills the next free slot — even with an имидж
+// already picked, so the same one can go in twice — the cards locking once
+// all are full; a slot is cleared with its ✕. Each card shows which slots
+// hold it. Above the cards: one row per slot, with its Размещение dropdown
+// when the Промо has one. A name with no file — or whose file fails to
+// load — is a text-only chip instead.
 function ImidzhPicker({
   brand,
   names,
   max,
-  value,
+  slots,
   onChange,
   disabled,
-  placement,
+  placementOptions,
 }: {
   brand: string
   names: string[]
   max: number
-  value: string[]
-  onChange: (names: string[]) => void
+  slots: ImidzhSlot[]
+  onChange: (slots: ImidzhSlot[]) => void
   disabled?: boolean
-  /** Set when the Промо has Размещение: one required dropdown per picked
-   * имидж, under the cards. `value` is keyed by имидж name. */
-  placement?: {
-    options: { value: string; label: string }[]
-    value: Record<string, string>
-    onChange: (name: string, value: string) => void
-  }
+  /** Set when the Промо has Размещение — then each slot needs one. */
+  placementOptions?: { value: string; label: string }[]
 }) {
   const [broken, setBroken] = useState<Set<string>>(() => new Set())
   const multi = max >= 2
-  const full = value.length >= max
+  const full = slots.length >= max
   const pick = (name: string) => {
-    if (!multi) onChange([name])
-    else if (value.includes(name)) onChange(value.filter((v) => v !== name))
-    else if (!full) onChange([...value, name])
+    if (!multi) {
+      // Re-picking the same one keeps its Размещение.
+      if (slots[0]?.name !== name) onChange([{ name, placement: '' }])
+    } else if (!full) onChange([...slots, { name, placement: '' }])
   }
+  const removeSlot = (index: number) =>
+    onChange(slots.filter((_, i) => i !== index))
+  const setPlacement = (index: number, placement: string) =>
+    onChange(
+      slots.map((slot, i) => (i === index ? { ...slot, placement } : slot))
+    )
+  const showRows = slots.length > 0 && (multi || Boolean(placementOptions))
   return (
     <div className='space-y-1.5 sm:col-span-2 lg:col-span-3'>
-      {/* Размещение first, so it shows up right where the user is
-          looking once an имидж is picked (not below the cards). */}
-      {placement && value.length > 0 && (
+      {/* The slots first, so they show up right where the user is looking
+          once an имидж is picked (not below the cards). */}
+      {showRows && (
         <div className='mb-3 space-y-2 border-b pb-3'>
-          {value.map((name, i) => (
+          {slots.map((slot, i) => (
             <div
-              key={name}
+              key={i}
               className='flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'
             >
               <span className='min-w-0 text-sm sm:flex-1'>
-                <span className='text-muted-foreground'>{i + 1}.</span> {name}
+                <span className='text-muted-foreground'>{i + 1}.</span>{' '}
+                {slot.name}
               </span>
-              <div className='flex items-center gap-2'>
-                <Label className='shrink-0'>
-                  Размещение <span className='text-destructive'>*</span>
-                </Label>
-                <Select
-                  value={placement.value[name] || undefined}
-                  onValueChange={(v) => placement.onChange(name, v)}
+              {placementOptions && (
+                <div className='flex items-center gap-2'>
+                  <Label className='shrink-0'>
+                    Размещение <span className='text-destructive'>*</span>
+                  </Label>
+                  <Select
+                    value={slot.placement || undefined}
+                    onValueChange={(v) => setPlacement(i, v)}
+                    disabled={disabled}
+                  >
+                    <SelectTrigger className='w-56'>
+                      <SelectValue placeholder='Не выбрано' />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {placementOptions.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {multi && (
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon'
+                  className='size-8 shrink-0 self-end sm:self-auto'
                   disabled={disabled}
+                  onClick={() => removeSlot(i)}
+                  aria-label={`Убрать имидж ${i + 1}`}
+                  title='Убрать'
                 >
-                  <SelectTrigger className='w-56'>
-                    <SelectValue placeholder='Не выбрано' />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {placement.options.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <X className='size-4' />
+                </Button>
+              )}
             </div>
           ))}
         </div>
@@ -981,7 +1000,8 @@ function ImidzhPicker({
       </Label>
       {multi && (
         <p className='text-xs text-muted-foreground'>
-          Можно выбрать 1–{max} имиджа · выбрано {value.length}/{max}
+          Можно выбрать 1–{max} имиджа (один и тот же — дважды) · выбрано{' '}
+          {slots.length}/{max}
         </p>
       )}
       {names.length === 0 ? (
@@ -995,21 +1015,33 @@ function ImidzhPicker({
         >
           {names.map((name) => {
             const url = broken.has(name) ? null : posImageUrl(brand, name)
-            const selected = value.includes(name)
+            // 1-based slot numbers holding this имидж, e.g. [1, 2]
+            const inSlots = slots.flatMap((slot, i) =>
+              slot.name === name ? [i + 1] : []
+            )
+            const selected = inSlots.length > 0
             return (
               <button
                 key={name}
                 type='button'
                 role={multi ? 'checkbox' : 'radio'}
                 aria-checked={selected}
-                disabled={disabled || (multi && full && !selected)}
+                disabled={disabled || (multi && full)}
                 onClick={() => pick(name)}
                 className={cn(
-                  'rounded-md border text-start text-xs transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50',
+                  'relative rounded-md border text-start text-xs transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50',
                   url ? 'w-32 overflow-hidden' : 'px-3 py-2',
-                  selected && 'border-primary ring-2 ring-primary'
+                  selected && 'border-primary ring-2 ring-primary',
+                  // keep the picked ones readable while the rest lock
+                  selected && multi && full && 'disabled:opacity-100',
+                  multi && selected && !url && 'pe-9'
                 )}
               >
+                {multi && selected && (
+                  <span className='absolute end-1 top-1 rounded-sm bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground tabular-nums'>
+                    {inSlots.join('·')}
+                  </span>
+                )}
                 {url && (
                   <img
                     src={url}
