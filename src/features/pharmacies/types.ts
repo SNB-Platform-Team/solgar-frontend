@@ -165,6 +165,9 @@ export interface PharmacyHardwareRow {
   /** The POS имидж(и) picked for a must-have Промо ('' / absent otherwise);
    * two are stored as 'a || b'. */
   imidzh?: string
+  /** Размещение of the 1st / 2nd имидж: '1' улица, '2' помещение, '' none. */
+  out_in?: string | null
+  out_in2?: string | null
   /** e.g. 180x30x20 — formatted from width/length/depth on legacy rows. */
   size?: string
   photos?: PharmacyHardwarePhoto[]
@@ -194,8 +197,16 @@ export interface PharmacyEquipmentMeta {
   brand: string
   /** max_imidzh: how many имиджи may be picked — 0 none, 1 one, 2 up to two
    * (Антикражные ворота). */
-  promos: { name: string; requires_imidzh: boolean; max_imidzh?: number }[]
+  promos: {
+    name: string
+    requires_imidzh: boolean
+    max_imidzh?: number
+    /** Each picked имидж also needs a Размещение (улица / помещение). */
+    has_placement?: boolean
+  }[]
   imidzh: string[]
+  /** Размещение choices — value '1' улица, '2' помещение. */
+  placements?: { value: string; label: string }[]
 }
 
 /** Shape of GET /sales/api/pharmacy/equipment/subtypes/?promo=… — a Промо's

@@ -22,6 +22,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -78,6 +85,18 @@ const rowKey = (row: PharmacyHardwareRow, idx: number) =>
 // «Можно загрузить не более 2 фотографий»).
 const MAX_PHOTOS = 2
 
+// Размещение codes the backend accepts (anything else is stored as NULL),
+// the meta's fallback list, and the short form shown in the table.
+const VALID_PLACEMENTS = ['1', '2']
+const DEFAULT_PLACEMENTS = [
+  { value: '1', label: 'Работает на улицу' },
+  { value: '2', label: 'Работает на помещение' },
+]
+const PLACEMENT_SHORT: Record<string, string> = {
+  '1': 'улица',
+  '2': 'помещение',
+}
+
 // Thumbnails shown per table row before collapsing the rest into "+N".
 const MAX_ROW_THUMBNAILS = 3
 
@@ -112,6 +131,9 @@ interface EquipmentDraft {
   subtype: string
   size: string
   imidzh: string[]
+  /** Размещение per имидж, in `imidzh`'s order — empty when the Промо has
+   * none. */
+  placements: string[]
   newPhotos: File[]
   deletePhotoIds: number[]
 }
@@ -199,6 +221,7 @@ export function PharmacyHardware({
       body.append('subtype', draft.subtype)
       body.append('size', draft.size)
       appendImidzh(body, draft.imidzh)
+      appendPlacements(body, draft.placements)
       draft.newPhotos.forEach((file) => body.append('photos', file))
       const res = await api.post<PharmacyEquipmentSaveResponse>(
         '/sales/api/pharmacy/equipment/save/',
@@ -235,6 +258,7 @@ export function PharmacyHardware({
       // Always sent on update, so an emptied имидж clears the saved one.
       if (draft.imidzh.length === 0) body.append('imidzh', '')
       else appendImidzh(body, draft.imidzh)
+      appendPlacements(body, draft.placements)
       draft.deletePhotoIds.forEach((id) =>
         body.append('delete_photo_ids', String(id))
       )
@@ -375,9 +399,25 @@ export function PharmacyHardware({
                       </TableCell>
                       <TableCell className='py-1.5'>
                         {splitImidzh(row.imidzh).length > 0
-                          ? splitImidzh(row.imidzh).map((name) => (
-                              <div key={name}>{name}</div>
-                            ))
+                          ? splitImidzh(row.imidzh).map((name, i) => {
+                              const place =
+                                PLACEMENT_SHORT[
+                                  String(
+                                    (i === 0 ? row.out_in : row.out_in2) ?? ''
+                                  )
+                                ]
+                              return (
+                                <div key={name}>
+                                  {name}
+                                  {place && (
+                                    <span className='text-muted-foreground'>
+                                      {' '}
+                                      · {place}
+                                    </span>
+                                  )}
+                                </div>
+                              )
+                            })
                           : '—'}
                       </TableCell>
                       <TableCell className='py-1.5'>
@@ -548,6 +588,21 @@ function EquipmentForm({
   const [imidzh, setImidzh] = useState<string[]>(() =>
     splitImidzh(initial?.imidzh)
   )
+  // Размещение keyed by имидж name, so it follows its имидж when the other
+  // one is unpicked (the 2nd becoming the 1st). Filled from the row's
+  // out_in (1st имидж) / out_in2 (2nd) when editing.
+  const [placementByName, setPlacementByName] = useState<
+    Record<string, string>
+  >(() => {
+    const names = splitImidzh(initial?.imidzh)
+    const saved = [initial?.out_in, initial?.out_in2]
+    const map: Record<string, string> = {}
+    names.forEach((name, i) => {
+      const v = String(saved[i] ?? '').trim()
+      if (VALID_PLACEMENTS.includes(v)) map[name] = v
+    })
+    return map
+  })
   // The row's saved photos still kept, and the ids of the ones removed.
   const [keptPhotos, setKeptPhotos] = useState<PharmacyHardwarePhoto[]>(
     initial?.photos ?? []
@@ -598,6 +653,12 @@ function EquipmentForm({
   const maxImidzh =
     promoMeta?.max_imidzh ?? (promoMeta?.requires_imidzh ? 1 : 0)
   const requiresImidzh = maxImidzh > 0
+  const hasPlacement = requiresImidzh && Boolean(promoMeta?.has_placement)
+  const pickedImidzh = requiresImidzh ? imidzh.slice(0, maxImidzh) : []
+  // In имидж order — the backend pairs out_in[] with imidzh[] by position.
+  const placements = hasPlacement
+    ? pickedImidzh.map((name) => placementByName[name] ?? '')
+    : []
 
   const handleSubtypeChange = (value: string) => {
     setSubtype(value)
@@ -652,6 +713,7 @@ function EquipmentForm({
     Boolean(promo) &&
     Boolean(subtype) &&
     (!requiresImidzh || (imidzh.length >= 1 && imidzh.length <= maxImidzh)) &&
+    placements.every((v) => VALID_PLACEMENTS.includes(v)) &&
     photoCount > 0 &&
     photoCount <= MAX_PHOTOS &&
     !busy
@@ -661,7 +723,8 @@ function EquipmentForm({
       promo,
       subtype,
       size: size.trim(),
-      imidzh: requiresImidzh ? imidzh.slice(0, maxImidzh) : [],
+      imidzh: pickedImidzh,
+      placements,
       newPhotos: pendingPhotos.map((p) => p.file),
       deletePhotoIds: deletedPhotoIds,
     })
@@ -677,6 +740,7 @@ function EquipmentForm({
           setSubtype('')
           setSize('')
           setImidzh([])
+          setPlacementByName({})
         }}
         onSubtypeChange={handleSubtypeChange}
         apiSubtypes={{
@@ -706,6 +770,18 @@ function EquipmentForm({
           value={imidzh}
           onChange={setImidzh}
           disabled={busy}
+          placement={
+            hasPlacement
+              ? {
+                  options: meta?.placements?.length
+                    ? meta.placements
+                    : DEFAULT_PLACEMENTS,
+                  value: placementByName,
+                  onChange: (name, v) =>
+                    setPlacementByName((prev) => ({ ...prev, [name]: v })),
+                }
+              : undefined
+          }
         />
       )}
       <div className='space-y-1.5 sm:col-span-2'>
@@ -836,6 +912,7 @@ function ImidzhPicker({
   value,
   onChange,
   disabled,
+  placement,
 }: {
   brand: string
   names: string[]
@@ -843,6 +920,13 @@ function ImidzhPicker({
   value: string[]
   onChange: (names: string[]) => void
   disabled?: boolean
+  /** Set when the Промо has Размещение: one required dropdown per picked
+   * имидж, under the cards. `value` is keyed by имидж name. */
+  placement?: {
+    options: { value: string; label: string }[]
+    value: Record<string, string>
+    onChange: (name: string, value: string) => void
+  }
 }) {
   const [broken, setBroken] = useState<Set<string>>(() => new Set())
   const multi = max >= 2
@@ -854,6 +938,43 @@ function ImidzhPicker({
   }
   return (
     <div className='space-y-1.5 sm:col-span-2 lg:col-span-3'>
+      {/* Размещение first, so it shows up right where the user is
+          looking once an имидж is picked (not below the cards). */}
+      {placement && value.length > 0 && (
+        <div className='mb-3 space-y-2 border-b pb-3'>
+          {value.map((name, i) => (
+            <div
+              key={name}
+              className='flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3'
+            >
+              <span className='min-w-0 text-sm sm:flex-1'>
+                <span className='text-muted-foreground'>{i + 1}.</span> {name}
+              </span>
+              <div className='flex items-center gap-2'>
+                <Label className='shrink-0'>
+                  Размещение <span className='text-destructive'>*</span>
+                </Label>
+                <Select
+                  value={placement.value[name] || undefined}
+                  onValueChange={(v) => placement.onChange(name, v)}
+                  disabled={disabled}
+                >
+                  <SelectTrigger className='w-56'>
+                    <SelectValue placeholder='Не выбрано' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {placement.options.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <Label>
         Имидж{multi && ` (до ${max})`}{' '}
         <span className='text-destructive'>*</span>
@@ -949,4 +1070,16 @@ function splitImidzh(value: string | null | undefined): string[] {
 function appendImidzh(body: FormData, names: string[]) {
   if (names.length === 1) body.append('imidzh', names[0])
   else names.forEach((name) => body.append('imidzh[]', name))
+}
+
+// Размещение as repeated `out_in[]`, in the имидж order. Only sent when every
+// имидж has a valid one ('1' / '2') — a gap would shift the 2nd onto the 1st;
+// the form doesn't submit with a gap anyway. Nothing sent = NULL.
+function appendPlacements(body: FormData, placements: string[]) {
+  if (
+    placements.length === 0 ||
+    !placements.every((v) => VALID_PLACEMENTS.includes(v))
+  )
+    return
+  placements.forEach((v) => body.append('out_in[]', v))
 }
